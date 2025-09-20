@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Quality Index Detector</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, where, orderBy, getDocs, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        window.firebase = { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore, doc, setDoc, deleteDoc, addDoc, onSnapshot, collection, query, where, orderBy, getDocs };
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #12121e;
+            background: radial-gradient(circle at top left, #2c3e50, #12121e);
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            padding: 2rem;
+            overflow-y: auto;
+        }
+        .main-container {
+            display: grid;
+            gap: 2rem;
+            max-width: 72rem;
+            width: 100%;
+            grid-template-columns: 1fr;
+        }
+        @media (min-width: 1024px) {
+            .main-container {
+                grid-template-columns: 2fr 1fr;
+            }
+        }
+        .section-card {
+            background-color: #1e1e2d;
+            padding: 2.5rem;
+            border-radius: 1.5rem;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+        }
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.2);
+            border-top: 4px solid #ffffff;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s cubic-bezier(0.68, -0.55, 0.27, 1.55) infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .feedback {
+            position: fixed;
+            top: 2rem;
+            left: 50%;
+            transform: translateX(-50%) scale(0.9);
+            opacity: 0;
+            transition: all 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55);
+            pointer-events: none;
+            min-width: 250px;
+            z-index: 100;
+        }
+        .feedback.show {
+            transform: translateX(-50%) scale(1);
+            opacity: 1;
+        }
+        .result-card {
+            border-left: 4px solid transparent;
+            transition: border-color 0.4s ease-in-out, transform 0.6s ease-out, opacity 0.6s ease-out;
+            transform: translateY(20px) scale(0.9);
+            opacity: 0;
+        }
+        .result-card.show {
+            transform: translateY(0) scale(1);
+            opacity: 1;
+        }
+        .aqi-legend-container {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        }
+        .aqi-legend-container.expanded {
+            max-height: 500px;
+        }
+        .aqi-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+        }
+        .history-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background-color: #2a2a3b;
+            padding: 1rem;
+            border-radius: 0.75rem;
+            transition: all 0.3s ease;
+        }
+        .history-item:hover {
+            transform: scale(1.02);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+        }
+        @keyframes pulse-once {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+        .forecast-day:hover {
+            transform: scale(1.1);
+            transition: transform 0.2s ease-in-out;
+        }
+        .history-fade-in {
+            animation: fadeIn 0.5s ease-out forwards;
+        }
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="main-container">
+    <div class="space-y-8">
+        <div class="section-card flex flex-col items-center text-center">
+            <div class="absolute top-4 right-4 text-xs text-gray-400 text-right w-1/3 break-words" id="userIdDisplay">User ID: N/A</div>
+            <svg class="h-16 w-16 mb-4 text-blue-400" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8zM12 7a5 5 0 100 10 5 5 0 000-10zm0 8a3 3 0 110-6 3 3 0 010 6z"/>
+                <path d="M12 10a2 2 0 110 4 2 2 0 010-4z"/>
+            </svg>
+            <h1 class="text-4xl font-extrabold text-gray-100 mb-2">Air Quality</h1>
+            <p class="text-gray-400 mb-8 text-center text-sm">Enter a city to check the current air quality index (AQI).</p>
+            <div class="w-full grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="sm:col-span-2">
+                    <input type="text" id="cityInput" placeholder="e.g., London, New York" class="w-full px-4 py-3 rounded-xl border-2 border-slate-700 bg-slate-800 text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-200 placeholder-gray-500">
+                </div>
+                <button id="checkAqiBtn" class="w-full px-6 py-3 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center space-x-2">
+                    <span id="buttonText">Check</span>
+                    <div id="loadingSpinner" class="hidden spinner"></div>
+                </button>
+            </div>
+        </div>
+        <div id="result" class="space-y-8 hidden">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="result-card p-6 rounded-2xl border-2 border-slate-700 text-center shadow-lg bg-slate-800">
+                    <h2 id="cityName" class="text-2xl font-bold text-gray-200 mb-2"></h2>
+                    <div id="aqiInfo" class="flex items-center justify-center space-x-2">
+                        <p class="text-lg text-gray-400 font-medium">AQI:</p>
+                        <p id="aqiValue" class="text-5xl font-extrabold" style="transition: color 0.3s ease-in-out;"></p>
+                    </div>
+                    <div id="aqiDetails" class="mt-6">
+                        <p class="text-xl font-semibold mb-2" id="aqiDescription" style="transition: color 0.3s ease-in-out;"></p>
+                        <p class="mt-2 text-sm text-gray-400 leading-relaxed" id="aqiAdvice"></p>
+                        <div class="mt-6 pt-6 border-t border-slate-700">
+                            <p class="font-bold text-gray-300 mb-3">Detailed Pollutants</p>
+                            <ul id="pollutantsList" class="grid grid-cols-2 gap-4 text-sm text-gray-400 text-left"></ul>
+                        </div>
+                    </div>
+                    <button id="saveAqiBtn" class="mt-6 w-full px-6 py-3 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        Save to History
+                    </button>
+                </div>
+                <div id="weatherCard" class="result-card p-6 rounded-2xl border-2 border-slate-700 text-center shadow-lg bg-slate-800 hidden">
+                    <h3 class="text-2xl font-bold text-gray-200 mb-2">Weather</h3>
+                    <div class="flex flex-col items-center">
+                        <img id="weatherIcon" src="" alt="Weather Icon" class="w-20 h-20 mb-2">
+                        <p id="weatherDescription" class="text-xl font-semibold text-gray-300 capitalize mb-4"></p>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4 text-left mt-4 text-gray-400 text-sm">
+                        <div class="flex flex-col items-center">
+                            <span class="text-lg font-bold text-gray-200" id="tempValue"></span>
+                            <span class="text-xs">Temperature</span>
+                        </div>
+                        <div class="flex flex-col items-center">
+                            <span class="text-lg font-bold text-gray-200" id="feelsLikeValue"></span>
+                            <span class="text-xs">Feels Like</span>
+                        </div>
+                        <div class="flex flex-col items-center">
+                            <span class="text-lg font-bold text-gray-200" id="humidityValue"></span>
+                            <span class="text-xs">Humidity</span>
+                        </div>
+                        <div class="flex flex-col items-center">
+                            <span class="text-lg font-bold text-gray-200" id="windSpeedValue"></span>
+                            <span class="text-xs">Wind Speed</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="section-card text-gray-300">
+                <h3 class="font-bold text-lg mb-4">Pollutant Concentrations</h3>
+                <canvas id="pollutantChart"></canvas>
+            </div>
+            <div id="forecastSection" class="section-card text-gray-300">
+                <h3 class="font-bold text-lg mb-4">4-Day AQI Forecast</h3>
+                <div id="forecastContainer" class="flex justify-between items-center space-x-4"></div>
+            </div>
+        </div>
+    </div>
+    <div class="space-y-8">
+        <div class="section-card text-gray-300">
+            <h3 class="font-bold text-lg mb-4">Your AQI History</h3>
+            <ul id="historyList" class="space-y-4">
+                <li class="text-center text-gray-500">No history saved yet.</li>
+            </ul>
+        </div>
+        <div class="section-card">
+            <button id="legendToggleBtn" class="w-full text-left font-medium text-gray-400 hover:text-gray-100 transition-colors duration-200 flex justify-between items-center">
+                <span id="toggleText">Show AQI Legend</span>
+                <svg id="toggleIcon" class="w-4 h-4 transform transition-transform duration-300" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"></path></svg>
+            </button>
+            <div id="aqiLegend" class="aqi-legend-container mt-4">
+                <ul class="space-y-3">
+                    <li class="flex items-start">
+                        <div class="aqi-dot bg-green-500 mt-1"></div>
+                        <div>
+                            <span class="font-semibold text-gray-200">1: Good</span>
+                            <p class="text-xs text-gray-400 leading-tight">Air quality is considered satisfactory, and pollution poses little or no risk.</p>
+                        </div>
+                    </li>
+                    <li class="flex items-start">
+                        <div class="aqi-dot bg-yellow-400 mt-1"></div>
+                        <div>
+                            <span class="font-semibold text-gray-200">2: Fair</span>
+                            <p class="text-xs text-gray-400 leading-tight">Air quality is acceptable; however, there may be a moderate health concern for a small number of people.</p>
+                        </div>
+                    </li>
+                    <li class="flex items-start">
+                        <div class="aqi-dot bg-orange-400 mt-1"></div>
+                        <div>
+                            <span class="font-semibold text-gray-200">3: Moderate</span>
+                            <p class="text-xs text-gray-400 leading-tight">Sensitive groups may experience health effects. The general public is not likely to be affected.</p>
+                        </div>
+                    </li>
+                    <li class="flex items-start">
+                        <div class="aqi-dot bg-red-500 mt-1"></div>
+                        <div>
+                            <span class="font-semibold text-gray-200">4: Poor</span>
+                            <p class="text-xs text-gray-400 leading-tight">Everyone may begin to experience health effects; sensitive groups may experience more serious health effects.</p>
+                        </div>
+                    </li>
+                    <li class="flex items-start">
+                        <div class="aqi-dot bg-purple-600 mt-1"></div>
+                        <div>
+                            <span class="font-semibold text-gray-200">5: Very Poor</span>
+                            <p class="text-xs text-gray-400 leading-tight">Health warnings of emergency conditions. The entire population is more likely to be affected.</p>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+    <div id="feedbackMessage" class="feedback px-4 py-3 rounded-xl bg-slate-800 text-white text-center shadow-lg"></div>
+</div>
+<script>
+    document.addEventListener('DOMContentLoaded', async () => {
+        const apiKey = "6444730eb12ef6bf83c72330512970d8";
+        let db, auth, userId, aqiDataToSave, isFirebaseInitialized = false;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const cityInput = document.getElementById('cityInput');
+        const checkAqiBtn = document.getElementById('checkAqiBtn');
+        const saveAqiBtn = document.getElementById('saveAqiBtn');
+        const resultDiv = document.getElementById('result');
+        const resultCard = resultDiv.querySelector('.result-card');
+        const cityNameEl = document.getElementById('cityName');
+        const aqiValueEl = document.getElementById('aqiValue');
+        const aqiDescriptionEl = document.getElementById('aqiDescription');
+        const aqiAdviceEl = document.getElementById('aqiAdvice');
+        const pollutantsList = document.getElementById('pollutantsList');
+        const buttonText = document.getElementById('buttonText');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const feedbackMessageEl = document.getElementById('feedbackMessage');
+        const legendToggleBtn = document.getElementById('legendToggleBtn');
+        const aqiLegend = document.getElementById('aqiLegend');
+        const toggleText = document.getElementById('toggleText');
+        const toggleIcon = document.getElementById('toggleIcon');
+        const forecastContainer = document.getElementById('forecastContainer');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const historyList = document.getElementById('historyList');
+        const pollutantChartCanvas = document.getElementById('pollutantChart');
+        const weatherCard = document.getElementById('weatherCard');
+        const weatherIcon = document.getElementById('weatherIcon');
+        const weatherDescription = document.getElementById('weatherDescription');
+        const tempValue = document.getElementById('tempValue');
+        const feelsLikeValue = document.getElementById('feelsLikeValue');
+        const humidityValue = document.getElementById('humidityValue');
+        const windSpeedValue = document.getElementById('windSpeedValue');
+        let myChart;
+        if (firebaseConfig && firebaseConfig.projectId) {
+            try {
+                console.log("Initializing Firebase...");
+                const { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore } = window.firebase;
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                isFirebaseInitialized = true;
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = `User ID: ${userId}`;
+                        console.log(`User authenticated with ID: ${userId}`);
+                        fetchAqiHistory();
+                        fetchAqiAlerts();
+                    } else {
+                        userId = null;
+                        userIdDisplay.textContent = `User ID: Not Signed In`;
+                        console.log("User not authenticated.");
+                    }
+                });
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    console.log("Signing in with custom token...");
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    console.log("Initial auth token not available, signing in anonymously...");
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase initialization error:", error);
+                showFeedback('Failed to initialize. Please try again.');
+                isFirebaseInitialized = false;
+            }
+        } else {
+            console.log("Firebase not initialized. History and alerts features are disabled.");
+            showFeedback('History and alerts features are disabled when running locally.', 'info');
+            historyList.innerHTML = '<li class="text-center text-gray-500">History not available when running locally.</li>';
+            saveAqiBtn.disabled = true;
+            saveAqiBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        }
+        cityInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                checkAqiBtn.click();
+            }
+        });
+        checkAqiBtn.addEventListener('click', () => {
+            const city = cityInput.value.trim();
+            if (!city) {
+                showFeedback('Please enter a city name.');
+                return;
+            }
+            setLoading(true);
+            resultDiv.classList.add('hidden');
+            resultCard.classList.remove('show');
+            weatherCard.classList.add('hidden');
+            fetchLocation(city);
+        });
+        saveAqiBtn.addEventListener('click', async () => {
+            if (!isFirebaseInitialized) {
+                showFeedback('Cannot save: Firebase features are disabled in this environment.');
+                return;
+            }
+            if (aqiDataToSave && userId) {
+                try {
+                    console.log("Attempting to save AQI data:", aqiDataToSave);
+                    await window.firebase.addDoc(window.firebase.collection(db, `/artifacts/${appId}/users/${userId}/aqi_history`), aqiDataToSave);
+                    showFeedback('AQI data saved to history!', 'success');
+                    console.log("AQI data saved successfully.");
+                } catch (e) {
+                    console.error("Error adding document: ", e);
+                    showFeedback('Failed to save data. Try again.', 'error');
+                }
+            } else {
+                showFeedback('No data to save or not logged in.');
+            }
+        });
+        legendToggleBtn.addEventListener('click', () => {
+            const isExpanded = aqiLegend.classList.toggle('expanded');
+            if (isExpanded) {
+                toggleText.textContent = 'Hide AQI Legend';
+                toggleIcon.style.transform = 'rotate(180deg)';
+            } else {
+                toggleText.textContent = 'Show AQI Legend';
+                toggleIcon.style.transform = 'rotate(0deg)';
+            }
+        });
+        function showFeedback(message, type = 'info') {
+            let bgColor;
+            if (type === 'success') {
+                bgColor = 'bg-green-600';
+            } else if (type === 'error') {
+                bgColor = 'bg-red-600';
+            } else {
+                bgColor = 'bg-slate-800';
+            }
+            feedbackMessageEl.textContent = message;
+            feedbackMessageEl.classList.add('show', bgColor);
+            setTimeout(() => {
+                feedbackMessageEl.classList.remove('show', bgColor);
+            }, 5000);
+        }
+        function setLoading(isLoading) {
+            if (isLoading) {
+                buttonText.classList.add('hidden');
+                loadingSpinner.classList.remove('hidden');
+                checkAqiBtn.disabled = true;
+                saveAqiBtn.disabled = true;
+                checkAqiBtn.classList.add('bg-blue-700', 'cursor-not-allowed');
+                checkAqiBtn.classList.remove('hover:bg-blue-700');
+            } else {
+                buttonText.classList.remove('hidden');
+                loadingSpinner.classList.add('hidden');
+                checkAqiBtn.disabled = false;
+                if(isFirebaseInitialized) saveAqiBtn.disabled = false;
+                checkAqiBtn.classList.remove('bg-blue-700', 'cursor-not-allowed');
+                checkAqiBtn.classList.add('hover:bg-blue-700');
+            }
+        }
+        function fetchLocation(city) {
+            const geocodingUrl = `https://api.openweathermap.org/geo/1.0/direct?q=${city}&limit=1&appid=${apiKey}`;
+            console.log("Fetching location for:", city);
+            fetch(geocodingUrl)
+                .then(response => {
+                    if (!response.ok) {
+                        console.error('Network response was not ok:', response.statusText);
+                        throw new Error('Network response was not ok');
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    if (data.length === 0) {
+                        showFeedback('City not found. Please try another.');
+                        setLoading(false);
+                        console.log('City not found:', city);
+                        return;
+                    }
+                    const { lat, lon, name, country } = data[0];
+                    console.log(`Location found: Lat ${lat}, Lon ${lon} for ${name}`);
+                    fetchAqiAndWeather(lat, lon, name, country);
+                })
+                .catch(error => {
+                    console.error('Error fetching location:', error);
+                    showFeedback('Failed to get location. Please try again later.');
+                    setLoading(false);
+                });
+        }
+        function fetchAqiAndWeather(lat, lon, name, country) {
+            const currentAqiUrl = `https://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${apiKey}`;
+            const forecastAqiUrl = `https://api.openweathermap.org/data/2.5/air_pollution/forecast?lat=${lat}&lon=${lon}&appid=${apiKey}`;
+            const weatherUrl = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${apiKey}&units=metric`;
+            console.log("Fetching AQI and Weather data...");
+            Promise.all([fetch(currentAqiUrl), fetch(forecastAqiUrl), fetch(weatherUrl)])
+                .then(responses => {
+                    if (!responses[0].ok || !responses[1].ok || !responses[2].ok) throw new Error('Failed to fetch data');
+                    return Promise.all(responses.map(res => res.json()));
+                })
+                .then(data => {
+                    const currentAqiData = data[0];
+                    const forecastAqiData = data[1];
+                    const weatherData = data[2];
+                    if (currentAqiData.list && currentAqiData.list.length > 0) {
+                        console.log("Data fetched successfully.");
+                        const aqi = currentAqiData.list[0].main.aqi;
+                        const components = currentAqiData.list[0].components;
+                        const aqiCity = name;
+                        const aqiCountry = country;
+                        aqiDataToSave = {
+                            city: aqiCity,
+                            country: aqiCountry,
+                            aqi: aqi,
+                            components: components,
+                            lat: lat,
+                            lon: lon,
+                            timestamp: new Date().toISOString()
+                        };
+                        displayAqi(aqi, components, aqiCity, aqiCountry);
+                        displayForecast(forecastAqiData.list);
+                        createPollutantChart(components);
+                        displayWeather(weatherData);
+                    } else {
+                        showFeedback('No AQI data available for this location.');
+                        console.log('No AQI data available for:', name);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error fetching AQI or Weather data:', error);
+                    showFeedback('Failed to get data. Please try again later.');
+                })
+                .finally(() => {
+                    setLoading(false);
+                });
+        }
+        function displayAqi(aqi, components, name, country) {
+            cityNameEl.textContent = `${name}, ${country}`.replace(', ', '');
+            aqiValueEl.textContent = aqi;
+            let description = '';
+            let advice = '';
+            let aqiColor = '';
+            let borderColor = '';
+            switch(aqi) {
+                case 1:
+                    description = 'Good';
+                    advice = 'Air quality is considered satisfactory, and pollution poses little or no risk.';
+                    aqiColor = '#22c55e';
+                    borderColor = 'border-green-500';
+                    break;
+                case 2:
+                    description = 'Fair';
+                    advice = 'Air quality is acceptable; however, there may be a moderate health concern for a small number of people.';
+                    aqiColor = '#eab308';
+                    borderColor = 'border-yellow-400';
+                    break;
+                case 3:
+                    description = 'Moderate';
+                    advice = 'Sensitive groups may experience health effects. The general public is not likely to be affected.';
+                    aqiColor = '#f97316';
+                    borderColor = 'border-orange-400';
+                    break;
+                case 4:
+                    description = 'Poor';
+                    advice = 'Everyone may begin to experience health effects; sensitive groups may experience more serious health effects.';
+                    aqiColor = '#ef4444';
+                    borderColor = 'border-red-500';
+                    break;
+                case 5:
+                    description = 'Very Poor';
+                    advice = 'Health warnings of emergency conditions. The entire population is more likely to be affected.';
+                    aqiColor = '#8b5cf6';
+                    borderColor = 'border-purple-600';
+                    break;
+                default:
+                    description = 'Unknown';
+                    advice = 'AQI data not available or invalid.';
+                    aqiColor = '#94a3b8';
+                    borderColor = 'border-slate-500';
+            }
+            aqiValueEl.style.color = aqiColor;
+            aqiDescriptionEl.textContent = description;
+            aqiDescriptionEl.style.color = aqiColor;
+            aqiAdviceEl.textContent = advice;
+            pollutantsList.innerHTML = '';
+            const pollutantNames = {
+                'co': 'Carbon monoxide ($CO$)',
+                'no': 'Nitrogen monoxide ($NO$)',
+                'no2': 'Nitrogen dioxide ($NO_2$)',
+                'o3': 'Ozone ($O_3$)',
+                'so2': 'Sulphur dioxide ($SO_2$)',
+                'pm2_5': 'PM2.5',
+                'pm10': 'PM10',
+                'nh3': 'Ammonia ($NH_3$)'
+            };
+            for (const key in components) {
+                if (components.hasOwnProperty(key)) {
+                    const listItem = document.createElement('li');
+                    listItem.className = 'flex items-center justify-between';
+                    listItem.innerHTML = `<span class="font-medium">${pollutantNames[key] || key.toUpperCase()}:</span><span>${components[key].toFixed(2)} µg/m³</span>`;
+                    pollutantsList.appendChild(listItem);
+                }
+            }
+            resultCard.classList.remove('border-green-500', 'border-yellow-400', 'border-orange-400', 'border-red-500', 'border-purple-600', 'border-slate-500');
+            resultCard.classList.add(borderColor);
+            resultDiv.classList.remove('hidden');
+            setTimeout(() => {
+                resultCard.classList.add('show');
+                if (window.MathJax) {
+                    window.MathJax.typesetPromise([pollutantsList]);
+                }
+            }, 100);
+        }
+        function displayWeather(weatherData) {
+            if (!weatherData) return;
+            const tempC = weatherData.main.temp;
+            const feelsLikeC = weatherData.main.feels_like;
+            const tempF = (tempC * 9/5) + 32;
+            const feelsLikeF = (feelsLikeC * 9/5) + 32;
+            weatherCard.classList.remove('hidden');
+            weatherIcon.src = `https://openweathermap.org/img/wn/${weatherData.weather[0].icon}@2x.png`;
+            weatherIcon.alt = weatherData.weather[0].description;
+            weatherDescription.textContent = weatherData.weather[0].description;
+            tempValue.textContent = `${Math.round(tempC)}°C / ${Math.round(tempF)}°F`;
+            feelsLikeValue.textContent = `${Math.round(feelsLikeC)}°C / ${Math.round(feelsLikeF)}°F`;
+            humidityValue.textContent = `${weatherData.main.humidity}%`;
+            windSpeedValue.textContent = `${weatherData.wind.speed.toFixed(1)} m/s`;
+            setTimeout(() => {
+                weatherCard.classList.add('show');
+            }, 100);
+        }
+        function displayForecast(forecastData) {
+            forecastContainer.innerHTML = '';
+            const processedData = {};
+            forecastData.forEach(item => {
+                const date = new Date(item.dt * 1000).toLocaleDateString('en-US', { weekday: 'short' });
+                if (!processedData[date]) {
+                    processedData[date] = { sum: 0, count: 0 };
+                }
+                processedData[date].sum += item.main.aqi;
+                processedData[date].count++;
+            });
+            let days = Object.keys(processedData).slice(0, 4);
+            days.forEach(day => {
+                const aqi = processedData[day].sum / processedData[day].count;
+                const aqiValue = Math.round(aqi);
+                let aqiColor = '';
+                switch(aqiValue) {
+                    case 1: aqiColor = '#22c55e'; break;
+                    case 2: aqiColor = '#eab308'; break;
+                    case 3: aqiColor = '#f97316'; break;
+                    case 4: aqiColor = '#ef4444'; break;
+                    case 5: aqiColor = '#8b5cf6'; break;
+                    default: aqiColor = '#94a3b8';
+                }
+                const dayElement = document.createElement('div');
+                dayElement.className = 'flex flex-col items-center space-y-2 forecast-day cursor-pointer';
+                dayElement.innerHTML = `<span class="text-sm font-medium text-gray-400">${day}</span><span class="text-2xl font-bold" style="color: ${aqiColor};">${aqiValue}</span>`;
+                forecastContainer.appendChild(dayElement);
+            });
+        }
+        function createPollutantChart(components) {
+            if (myChart) {
+                myChart.destroy();
+            }
+            const pollutantLabels = Object.keys(components);
+            const pollutantValues = Object.values(components);
+            myChart = new Chart(pollutantChartCanvas, {
+                type: 'bar',
+                data: {
+                    labels: pollutantLabels,
+                    datasets: [{
+                        label: 'Concentration (µg/m³)',
+                        data: pollutantValues,
+                        backgroundColor: '#0ea5e9',
+                        borderColor: '#0ea5e9',
+                        borderWidth: 1,
+                        borderRadius: 8,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: {
+                                color: '#4a5568'
+                            },
+                            ticks: {
+                                color: '#a0aec0'
+                            },
+                            title: {
+                                display: true,
+                                text: 'Concentration (µg/m³)',
+                                color: '#e2e8f0'
+                            }
+                        },
+                        x: {
+                            grid: {
+                                color: '#4a5568'
+                            },
+                            ticks: {
+                                color: '#a0aec0'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            backgroundColor: 'rgba(30, 41, 59, 0.8)',
+                            titleColor: '#e2e8f0',
+                            bodyColor: '#e2e8f0',
+                            borderColor: '#4a5568',
+                            borderWidth: 1
+                        }
+                    }
+                }
+            });
+        }
+        const activeAlerts = {};
+        function fetchAqiHistory() {
+            if (!isFirebaseInitialized || !db || !userId) {
+                historyList.innerHTML = '<li class="text-center text-gray-500">History not available.</li>';
+                console.log("Not fetching history: Firebase is not initialized or user is not authenticated.");
+                return;
+            }
+            const historyCollection = window.firebase.collection(db, `/artifacts/${appId}/users/${userId}/aqi_history`);
+            window.firebase.onSnapshot(historyCollection, (snapshot) => {
+                if (snapshot.empty) {
+                    historyList.innerHTML = '<li class="text-center text-gray-500">No history saved yet.</li>';
+                    console.log("No history found for user.");
+                    return;
+                }
+                historyList.innerHTML = '';
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    const docId = doc.id;
+                    const item = document.createElement('li');
+                    item.className = 'history-item history-fade-in';
+                    const date = new Date(data.timestamp).toLocaleString();
+                    let aqiColor = '';
+                    switch(data.aqi) {
+                        case 1: aqiColor = '#22c55e'; break;
+                        case 2: aqiColor = '#eab308'; break;
+                        case 3: aqiColor = '#f97316'; break;
+                        case 4: aqiColor = '#ef4444'; break;
+                        case 5: aqiColor = '#8b5cf6'; break;
+                        default: aqiColor = '#94a3b8';
+                    }
+                    const isTracking = activeAlerts[docId] !== undefined;
+                    const trackButtonText = isTracking ? 'Stop Tracking' : 'Track for Alerts';
+                    const trackButtonColor = isTracking ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700';
+                    item.innerHTML = `<div><p class="font-bold text-gray-200">${data.city}, ${data.country || ''}</p><p class="text-xs text-gray-400 mt-1">${date}</p></div><div class="text-right flex items-center space-x-2"><span class="text-xl font-bold" style="color: ${aqiColor};">${data.aqi}</span><button data-id="${docId}" data-lat="${data.lat}" data-lon="${data.lon}" data-city="${data.city}" data-aqi="${data.aqi}" class="track-btn px-3 py-1 text-xs text-white rounded-lg transition-colors duration-200 ${trackButtonColor}">${trackButtonText}</button><button data-id="${docId}" class="delete-btn px-3 py-1 text-xs text-red-400 hover:text-red-600 transition-colors duration-200 focus:outline-none"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm6 0a1 1 0 012 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd" /></svg></button></div>`;
+                    historyList.appendChild(item);
+                });
+                historyList.querySelectorAll('.track-btn').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const docId = e.target.dataset.id;
+                        if (activeAlerts[docId]) {
+                            if (activeAlerts[docId].interval) clearInterval(activeAlerts[docId].interval);
+                            delete activeAlerts[docId];
+                            await window.firebase.deleteDoc(window.firebase.doc(db, `/artifacts/${appId}/users/${userId}/aqi_alerts`, docId));
+                            showFeedback('Stopped tracking for alerts.', 'info');
+                            console.log(`Stopped tracking for doc: ${docId}`);
+                        } else {
+                            const city = e.target.dataset.city;
+                            const lat = e.target.dataset.lat;
+                            const lon = e.target.dataset.lon;
+                            const currentAqi = parseInt(e.target.dataset.aqi);
+                            const alertData = {
+                                city: city,
+                                lat: lat,
+                                lon: lon,
+                                lastAqi: currentAqi,
+                                initialAqi: currentAqi,
+                                timestamp: new Date().toISOString()
+                            };
+                            await window.firebase.setDoc(window.firebase.doc(db, `/artifacts/${appId}/users/${userId}/aqi_alerts`, docId), alertData);
+                            showFeedback(`Now tracking ${city} for AQI changes.`, 'success');
+                            console.log(`Started tracking for doc: ${docId}`);
+                            startAqiAlertCheck(docId, city, lat, lon, currentAqi);
+                        }
+                        fetchAqiHistory();
+                    });
+                });
+                historyList.querySelectorAll('.delete-btn').forEach(button => {
+                    button.addEventListener('click', async (e) => {
+                        const docId = e.target.dataset.id || e.target.closest('button').dataset.id;
+                        try {
+                            console.log(`Attempting to delete history item: ${docId}`);
+                            if (activeAlerts[docId]) {
+                                clearInterval(activeAlerts[docId].interval);
+                                delete activeAlerts[docId];
+                                await window.firebase.deleteDoc(window.firebase.doc(db, `/artifacts/${appId}/users/${userId}/aqi_alerts`, docId));
+                            }
+                            await window.firebase.deleteDoc(window.firebase.doc(db, `/artifacts/${appId}/users/${userId}/aqi_history`, docId));
+                            showFeedback('History item deleted successfully!', 'success');
+                            console.log(`History item deleted successfully: ${docId}`);
+                        } catch (e) {
+                            console.error("Error removing document: ", e);
+                            showFeedback('Failed to delete history item. Please try again.', 'error');
+                        }
+                    });
+                });
+            });
+        }
+        async function fetchAqiAlerts() {
+            if (!isFirebaseInitialized || !db || !userId) return;
+            try {
+                const alertsCollection = window.firebase.collection(db, `/artifacts/${appId}/users/${userId}/aqi_alerts`);
+                const alertsSnapshot = await window.firebase.getDocs(alertsCollection);
+                alertsSnapshot.forEach(doc => {
+                    const data = doc.data();
+                    console.log(`Found active alert to track for doc: ${doc.id}`);
+                    startAqiAlertCheck(doc.id, data.city, data.lat, data.lon, data.lastAqi);
+                });
+            } catch (e) {
+                console.error("Error fetching AQI alerts:", e);
+            }
+        }
+        function startAqiAlertCheck(docId, city, lat, lon, lastAqi) {
+            if (!isFirebaseInitialized) return;
+            if (activeAlerts[docId] && activeAlerts[docId].interval) {
+                clearInterval(activeAlerts[docId].interval);
+            }
+            const intervalId = setInterval(async () => {
+                try {
+                    console.log(`Checking for AQI alert for ${city}...`);
+                    const url = `https://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${apiKey}`;
+                    const response = await fetch(url);
+                    const data = await response.json();
+                    if (data.list && data.list.length > 0) {
+                        const newAqi = data.list[0].main.aqi;
+                        if (newAqi !== lastAqi) {
+                            showFeedback(`AQI Alert for ${city}: AQI changed from ${lastAqi} to ${newAqi}.`, 'info');
+                            const alertDocRef = window.firebase.doc(db, `/artifacts/${appId}/users/${userId}/aqi_alerts`, docId);
+                            await window.firebase.setDoc(alertDocRef, { lastAqi: newAqi }, { merge: true });
+                            lastAqi = newAqi;
+                            console.log(`AQI alert triggered for ${city}. New AQI: ${newAqi}`);
+                        } else {
+                            console.log(`AQI for ${city} is still ${newAqi}. No change.`);
+                        }
+                    }
+                } catch (e) {
+                    console.error("Error checking AQI for alert:", e);
+                }
+            }, 3600000);
+            activeAlerts[docId] = {
+                interval: intervalId,
+                city: city,
+                lastAqi: lastAqi
+            };
+        }
+    });
+</script>
+</body>
+</html>
